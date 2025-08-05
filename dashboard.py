@@ -1,4 +1,4 @@
-# dashboard.py (Merged: Supabase backend + Advanced Features + Real-time loop)
+# dashboard.py (Final version with Raw Data Expander)
 
 import streamlit as st
 import pandas as pd
@@ -25,26 +25,25 @@ def get_supabase_client():
 
 supabase = get_supabase_client()
 
-# --- Device Control Buttons (from Supabase example) ---
+# --- Device Control Buttons ---
 st.sidebar.header("⚙️ Device Control")
 col1, col2 = st.sidebar.columns(2)
 
-if col1.button("🟢 Turn Plug ON"):
+if col1.button("Turn Plug ON"):
     try:
         supabase.table('commands').insert({"command": "ON"}).execute()
-        st.sidebar.success("✅ 'Turn On' command sent!")
+        st.sidebar.success(" 🟢 Turned on smart plug")
     except Exception as e:
         st.sidebar.error(f"Error: {e}")
 
-if col2.button("🔴 Turn Plug OFF"):
+if col2.button("Turn Plug OFF"):
     try:
         supabase.table('commands').insert({"command": "OFF"}).execute()
-        st.sidebar.success("✅ 'Turn Off' command sent!")
+        st.sidebar.success(" 🔴 Turned off smart plug")
     except Exception as e:
         st.sidebar.error(f"Error: {e}")
 
 # --- Data Fetching ---
-# @st.cache_data(ttl=60) # Cache data for 60 seconds to avoid too many requests
 def fetch_data():
     """Fetches and processes data from the Supabase 'energy_log' table."""
     response = supabase.table('energy_log').select("*").order('timestamp', desc=True).limit(5000).execute()
@@ -55,14 +54,13 @@ def fetch_data():
 
     df['timestamp'] = pd.to_datetime(df['timestamp'])
     
-    # --- Prepare columns for filtering (from MongoDB script) ---
     df["date"] = df["timestamp"].dt.date
     df["month"] = df["timestamp"].dt.to_period("M").astype(str)
     df["year"] = df["timestamp"].dt.year
     df["week"] = df["timestamp"].dt.isocalendar().week
     return df
 
-# --- Aggregated Summary Function (from MongoDB script, adapted for Supabase columns) ---
+# --- Aggregated Summary Function ---
 def get_aggregated_summary(df, period):
     if df.empty or 'power_w' not in df.columns:
         return None
@@ -85,9 +83,8 @@ def get_aggregated_summary(df, period):
 
     return grouped
 
-# --- Sidebar Filters (from MongoDB script) ---
+# --- Sidebar Filters ---
 st.sidebar.header("📊 Filter Data")
-# We fetch a small sample of data just to set the date picker limits
 initial_data = fetch_data()
 
 if not initial_data.empty:
@@ -98,7 +95,6 @@ if not initial_data.empty:
     summary_period = st.sidebar.radio("Summary Period", options=["None", "Day", "Week", "Month"], index=0)
 else:
     st.sidebar.warning("No data available to set filters.")
-    # Set default values if no data
     start_date, end_date, summary_period = datetime.now().date(), datetime.now().date(), "None"
 
 # --- Real-time Dashboard placeholder ---
@@ -106,13 +102,11 @@ placeholder = st.empty()
 
 while True:
     with placeholder.container():
-        # Fetch the latest data inside the loop
         data = fetch_data()
 
         if data.empty:
             st.warning("Waiting for data... Is the local collector script running?")
         else:
-            # --- Apply filters from the sidebar ---
             mask = (data["date"] >= start_date) & (data["date"] <= end_date)
             filtered_data = data[mask].copy()
 
@@ -137,8 +131,7 @@ while True:
                         x_col = {'Day': 'date', 'Week': 'week', 'Month': 'month'}[summary_period]
                         fig = px.bar(summary_df, x=x_col, y='total_energy_kwh', title=f"Total Energy Used Per {summary_period}")
                         st.plotly_chart(fig, use_container_width=True)
-
-                else: # --- Combined Real-time Chart (from MongoDB script) ---
+                else:
                     st.subheader("📈 Combined Power, Voltage, and Current Over Time")
                     melted = pd.melt(filtered_data, id_vars=["timestamp"], value_vars=["power_w", "voltage_v", "current_ma"], var_name="Metric", value_name="Value")
                     fig_combined = px.line(melted, x="timestamp", y="Value", color="Metric", title="Live Sensor Readings")
@@ -152,6 +145,10 @@ while True:
                 df_energy["power_wh"] = df_energy["power_w"] * df_energy["time_diff_hr"]
                 total_energy_kwh = df_energy["power_wh"].sum() / 1000
                 st.success(f"Total Energy Used: **{total_energy_kwh:.4f} kWh** (in selected date range)")
+
+                # --- ADDED FEATURE: Raw Data Expander ---
+                with st.expander("📄 Show Raw Data Log (Last 20 Filtered Readings)"):
+                    st.dataframe(filtered_data.sort_values('timestamp', ascending=False).head(20))
 
     # --- Loop control ---
     time.sleep(15)
